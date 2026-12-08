@@ -10,6 +10,8 @@ library(shiny)
 library(readxl)
 library(DT)
 library(ggplot2)
+library(httr2)
+source("ai_consultant.R", encoding = "UTF-8")
 
 # ------------------------- FONCTIONS UTILES -------------------------
 
@@ -199,7 +201,14 @@ ui <- navbarPage(
     )
   ),
   
-  # ------------------------- 6. EXPORTATION -------------------------
+  # ------------------------- 6. CONSULTANT IA -------------------------
+  tabPanel(
+    "Consultant IA",
+    ai_consultant_ui("ai")
+  ),
+  
+  
+  # ------------------------- 7. EXPORTATION -------------------------
   tabPanel(
     "Exportation",
     fluidPage(
@@ -312,6 +321,9 @@ server <- function(input, output, session) {
       is.character(x) || is.factor(x) || is.logical(x)
     }, logical(1))]
   })
+  
+  # Module Consultant IA (utilise les donnees courantes de l'application)
+  ai_consultant_server("ai", data = data_current, source_name = reactive(rv$source))
   
   # ---------------- DASHBOARD ----------------
   
