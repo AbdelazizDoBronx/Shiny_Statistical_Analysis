@@ -195,7 +195,7 @@ explain_chart_with_ai <- function(df, spec, api_key = NULL, model = DEFAULT_GEMI
   }
 
   system_prompt <- paste(
-    "Tu es un data analyst senior specialise en Explainable AI (IA explicable) pour l'application SaaS DataLab Intelligence.",
+    "Tu es un data analyst senior specialise en Explainable AI (IA explicable) pour l'application SaaS AHALAB Intelligence.",
     "On te fournit UNIQUEMENT les statistiques exactes calculees sur les donnees reellement tracees dans un graphique.",
     "REGLES STRICTES :",
     "1. Redige en francais clair, simple, professionnel et pedagogique.",
@@ -394,7 +394,7 @@ explain_recommendations_with_ai <- function(df, smart_recs = NULL, source_name =
   }, character(1)), collapse = "\n")
 
   system_prompt <- paste(
-    "Tu es un systeme Explainable AI pour DataLab Intelligence.",
+    "Tu es un systeme Explainable AI pour AHALAB Intelligence.",
     "Tu dois expliquer de facon transparente et rigoureuse chaque recommandation automatique.",
     "REGLES :",
     "- Ne jamais inventer de statistiques : cite uniquement les chiffres presents dans le profil ou les constats.",
@@ -595,7 +595,7 @@ generate_report_narratives_with_ai <- function(df, quality_res, chart_explanatio
   } else "Aucun graphique inclus."
 
   system_prompt <- paste(
-    "Tu es un consultant senior DataLab Intelligence redigeant le Resume Executif et la Conclusion Finale d'un rapport professionnel.",
+    "Tu es un consultant senior AHALAB Intelligence redigeant le Resume Executif et la Conclusion Finale d'un rapport professionnel.",
     "N'invente jamais de chiffres : appuie-toi uniquement sur le profil statistique et les conclusions des graphiques fournis.",
     "Distingue correlation et causalite.",
     "Reponds EXCLUSIVEMENT en JSON valide avec les 5 cles : executive_summary, key_findings, final_synthesis, final_recommendations, final_limits."

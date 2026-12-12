@@ -39,10 +39,16 @@ ensure_pandoc_available <- function() {
   isTRUE(rmarkdown::pandoc_available())
 }
 
-#' Genere un logo haute resolution DataLab Intelligence au format PNG
+#' Retourne le logo officiel AHALAB Intelligence (utilise logo/ahalab.png si present)
 #' @param out_path chemin du fichier PNG a creer
 #' @return chemin normalise du logo
 generate_datalab_logo <- function(out_path = tempfile(fileext = ".png")) {
+  custom_logo <- "logo/ahalab.png"
+  if (file.exists(custom_logo)) {
+    file.copy(custom_logo, out_path, overwrite = TRUE)
+    return(normalizePath(out_path, winslash = "/", mustWork = FALSE))
+  }
+
   bar_df <- data.frame(
     x    = c(1, 2, 3, 4),
     y    = c(0.45, 0.72, 0.58, 0.95),
@@ -50,12 +56,10 @@ generate_datalab_logo <- function(out_path = tempfile(fileext = ".png")) {
   )
 
   p <- ggplot2::ggplot() +
-    # Fond carte arrondie visuelle
     ggplot2::annotate(
       "rect", xmin = 0.2, xmax = 12.0, ymin = 0.0, ymax = 2.6,
       fill = "#142b4a", color = "#2878bd", linewidth = 1.2
     ) +
-    # Badge icone gauche
     ggplot2::annotate(
       "rect", xmin = 0.55, xmax = 2.55, ymin = 0.35, ymax = 2.25,
       fill = "#ffffff", color = NA
@@ -74,7 +78,7 @@ generate_datalab_logo <- function(out_path = tempfile(fileext = ".png")) {
     ggplot2::scale_fill_identity() +
     ggplot2::annotate(
       "text", x = 3.05, y = 1.62,
-      label = "DATALAB INTELLIGENCE",
+      label = "AHALAB INTELLIGENCE",
       hjust = 0, vjust = 0.5,
       size = 7.2, fontface = "bold", color = "#ffffff"
     ) +
@@ -240,9 +244,9 @@ write_datalab_latex_header <- function(header_tex_path, report_title, source_nam
     "\\titleformat{\\subsection}{\\large\\bfseries\\color{datalabBlue}}{\\thesubsection}{0.5em}{}",
     "\\pagestyle{fancy}",
     "\\fancyhf{}",
-    sprintf("\\fancyhead[L]{\\small\\color{datalabSlate}\\textbf{DataLab Intelligence} \\textbar{} %s}", safe_title),
+    sprintf("\\fancyhead[L]{\\small\\color{datalabSlate}\\textbf{AHALAB Intelligence} \\textbar{} %s}", safe_title),
     sprintf("\\fancyhead[R]{\\small\\color{datalabSlate}%s}", safe_source),
-    "\\fancyfoot[L]{\\small\\color{datalabSlate}Rapport genere automatiquement par DataLab Intelligence}",
+    "\\fancyfoot[L]{\\small\\color{datalabSlate}Rapport genere automatiquement par AHALAB Intelligence}",
     "\\fancyfoot[R]{\\small\\color{datalabDark}\\textbf{Page \\thepage\\ / \\pageref{LastPage}}}",
     "\\renewcommand{\\headrulewidth}{0.4pt}",
     "\\renewcommand{\\footrulewidth}{0.4pt}",

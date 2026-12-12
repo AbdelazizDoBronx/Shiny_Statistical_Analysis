@@ -1,9 +1,8 @@
 # =====================================================================
-# DATALAB INTELLIGENCE - POWER BI STYLE ANALYTICS SUITE (shiny_app.R)
-# Interface professionnelle de type Power BI regroupant :
-#   Dashboard, Exploration, Data Quality, Analyse statistique,
-#   Data Visualisation (+ Explainable AI), Analyse avancee,
-#   Consultant IA (+ Smart Recommendations XAI) & Exportation (PDF/DOCX).
+# DATALAB INTELLIGENCE - INTERFACE POWER BI PROFESSIONNELLE (shiny_app.R)
+# Demarrage sans donnees prechargees, upload direct depuis le Dashboard,
+# verification Data Quality + alerte & nettoyage NULL/NaN, Explainable AI
+# et Automatic Professional Report (PDF / DOCX / PNG / CSV).
 # =====================================================================
 
 library(shiny)
@@ -26,6 +25,10 @@ source("data_visualisation.R", encoding = "UTF-8")
 source("report_templates.R", encoding = "UTF-8")
 source("report_generator.R", encoding = "UTF-8")
 source("exportation.R", encoding = "UTF-8")
+
+if (dir.exists("logo")) {
+  shiny::addResourcePath("logo", normalizePath("logo", winslash = "/", mustWork = FALSE))
+}
 
 # ------------------------- FONCTIONS UTILES -------------------------
 
@@ -51,506 +54,630 @@ safe_numeric <- function(x) {
   x[is.finite(x)]
 }
 
-make_demo_data <- function() {
-  if (file.exists("datasets/dataset_movies_1000.xlsx")) {
-    df <- tryCatch(as.data.frame(readxl::read_excel("datasets/dataset_movies_1000.xlsx")), error = function(e) NULL)
-    if (!is.null(df) && nrow(df) > 0) return(convert_numeric_columns(df))
+# Nettoyage securise a la demande (NULL / NA / NaN / Inf / chaines vides / doublons)
+clean_dataset_safely <- function(df) {
+  df <- as.data.frame(df, stringsAsFactors = FALSE)
+  orig_rows <- nrow(df)
+
+  # 1. Convertir chaines vides / "NULL" / "NaN" / "N/A" en NA, et NaN/Inf numeriques en NA
+  for (nm in names(df)) {
+    col <- df[[nm]]
+    if (is.numeric(col)) {
+      col[!is.finite(col)] <- NA_real_
+      df[[nm]] <- col
+    } else if (is.character(col)) {
+      tr <- trimws(col)
+      tr[tr == "" | tolower(tr) %in% c("null", "nan", "na", "n/a", "none")] <- NA_character_
+      df[[nm]] <- tr
+    } else if (is.factor(col)) {
+      ch <- trimws(as.character(col))
+      ch[ch == "" | tolower(ch) %in% c("null", "nan", "na", "n/a", "none")] <- NA_character_
+      df[[nm]] <- factor(ch)
+    }
   }
-  if (file.exists("datasets/cleaned_data.csv")) {
-    df <- tryCatch(utils::read.csv("datasets/cleaned_data.csv", stringsAsFactors = FALSE, fileEncoding = "UTF-8"), error = function(e) NULL)
-    if (!is.null(df) && nrow(df) > 0) return(convert_numeric_columns(df))
+
+  # 2. Supprimer les colonnes 100% vides
+  non_empty_cols <- vapply(df, function(x) any(!is.na(x)), logical(1))
+  removed_cols <- sum(!non_empty_cols)
+  df <- df[, non_empty_cols, drop = FALSE]
+
+  # 3. Supprimer les lignes entierement vides et les doublons exacts
+  non_empty_rows <- rowSums(!is.na(df)) > 0
+  df <- df[non_empty_rows, , drop = FALSE]
+  before_dedup <- nrow(df)
+  df <- df[!duplicated(df), , drop = FALSE]
+  removed_dups <- before_dedup - nrow(df)
+
+  # 4. Imputation legere des valeurs manquantes restantes (mediane pour numerique, mode pour categoriel)
+  imputed_cells <- 0L
+  for (nm in names(df)) {
+    col <- df[[nm]]
+    na_idx <- is.na(col)
+    n_na <- sum(na_idx)
+    if (n_na > 0 && n_na < length(col)) {
+      if (is.numeric(col)) {
+        med <- stats::median(col[!na_idx], na.rm = TRUE)
+        if (is.finite(med)) {
+          col[na_idx] <- med
+          df[[nm]] <- col
+          imputed_cells <- imputed_cells + n_na
+        }
+      } else if (is.character(col)) {
+        tab <- sort(table(col[!na_idx]), decreasing = TRUE)
+        if (length(tab) > 0) {
+          col[na_idx] <- names(tab)[1]
+          df[[nm]] <- col
+          imputed_cells <- imputed_cells + n_na
+        }
+      } else if (is.factor(col)) {
+        tab <- sort(table(as.character(col[!na_idx])), decreasing = TRUE)
+        if (length(tab) > 0) {
+          ch <- as.character(col)
+          ch[na_idx] <- names(tab)[1]
+          df[[nm]] <- factor(ch)
+          imputed_cells <- imputed_cells + n_na
+        }
+      }
+    }
   }
-  data.frame(
-    Annee        = rep(2020:2024, each = 4),
-    Segment      = rep(c("Retail", "Corporate", "Public", "Online"), times = 5),
-    Region       = rep(c("Nord", "Centre", "Sud", "Est"), length.out = 20),
-    Ventes       = c(120, 185, 95, 210, 135, 195, 102, 240, 150, 210, 118, 275, 165, 230, 125, 310, 180, 255, 140, 345),
-    Marge_Pct    = c(18, 22, 15, 28, 19, 23, 16, 29, 20, 24, 17, 30, 21, 25, 18, 31, 22, 26, 19, 32),
-    Satisfaction = c(4.1, 4.3, 3.8, 4.6, 4.2, 4.4, 3.9, 4.7, 4.3, 4.4, 4.0, 4.8, 4.4, 4.5, 4.1, 4.8, 4.5, 4.6, 4.2, 4.9),
-    stringsAsFactors = FALSE
+
+  list(
+    data          = df,
+    removed_rows  = orig_rows - nrow(df),
+    removed_dups  = removed_dups,
+    removed_cols  = removed_cols,
+    imputed_cells = imputed_cells
   )
 }
 
-demo_source_label <- function() {
-  if (file.exists("datasets/dataset_movies_1000.xlsx")) return("dataset_movies_1000.xlsx (demonstration)")
-  if (file.exists("datasets/cleaned_data.csv")) return("cleaned_data.csv (demonstration)")
-  "Jeu de donnees de demonstration integre"
+# Helper pour creer un item du menu lateral Power BI
+pbi_nav_item <- function(input_id, label, icon_name, active = FALSE) {
+  tags$button(
+    id = input_id,
+    type = "button",
+    class = paste("pbi-nav-btn action-button", if (active) "active" else ""),
+    `data-tab` = input_id,
+    tags$span(class = "pbi-nav-icon", icon(icon_name)),
+    tags$span(class = "pbi-nav-label", label)
+  )
 }
 
-# ------------------------- INTERFACE UTILISATEUR (POWER BI DESIGN) -------------------------
+# ------------------------- INTERFACE POWER BI -------------------------
 
-ui <- navbarPage(
-  title = tags$span(
-    class = "pbi-brand",
-    tags$span(class = "pbi-logo-mark", icon("chart-column")),
-    tags$span("DataLab"),
-    tags$span(class = "pbi-brand-sub", "Intelligence BI")
-  ),
-  id = "main_nav",
-  collapsible = TRUE,
-
-  header = tags$head(
+ui <- fluidPage(
+  tags$head(
+    tags$title("AHALAB Intelligence | BI & Explainable AI"),
     tags$style(HTML("
-      /* ===== POWER BI PROFESSIONAL THEME ===== */
-      :root {
-        --pbi-dark: #111827;
-        --pbi-header: #1b2432;
-        --pbi-gold: #f2c811;
-        --pbi-blue: #0078d4;
-        --pbi-blue-dark: #005a9e;
-        --pbi-teal: #0d9488;
-        --pbi-canvas: #f3f2f1;
-        --pbi-card: #ffffff;
-        --pbi-border: #e1dfdd;
-        --pbi-text: #252423;
-        --pbi-muted: #605e5c;
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0; padding: 0;
+        background-color: #f1f5f9;
+        color: #0f172a;
+        font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif;
+        height: 100%;
       }
+      .container-fluid { padding: 0 !important; margin: 0 !important; }
 
-      body {
-        background-color: var(--pbi-canvas);
-        color: var(--pbi-text);
-        font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
-        font-size: 13.5px;
-      }
-
-      /* Barre de navigation superieure facon Power BI Service */
-      .navbar {
-        background-color: var(--pbi-dark) !important;
-        border: 0 !important;
-        border-bottom: 2px solid #293548 !important;
-        margin-bottom: 0 !important;
-        min-height: 52px;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
-      }
-      .navbar-brand {
-        padding: 13px 18px !important;
-        height: 52px !important;
+      /* ---- POWER BI TOP HEADER RIBBON ---- */
+      .pbi-header {
+        position: fixed; top: 0; left: 0; right: 0; height: 54px; z-index: 1000;
+        background: linear-gradient(90deg, #0f213a 0%, #142b4a 60%, #17365d 100%);
+        color: #ffffff;
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 0 22px;
+        border-bottom: 2px solid #2878bd;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.22);
       }
       .pbi-brand {
-        display: inline-flex;
-        align-items: center;
-        gap: 9px;
-        color: #ffffff;
-        font-weight: 700;
-        font-size: 16px;
-        letter-spacing: -0.01em;
+        display: flex; align-items: center; gap: 10px;
       }
-      .pbi-logo-mark {
+      .pbi-logo-wrap {
+        background: transparent;
+        padding: 0;
+        height: 40px;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 26px;
-        height: 26px;
-        border-radius: 5px;
-        background: linear-gradient(135deg, #f2c811 0%, #e0a800 100%);
-        color: #111827;
-        font-size: 13px;
+      }
+      .pbi-logo-img {
+        height: 36px;
+        width: auto;
+        display: block;
+        object-fit: contain;
+      }
+      .pbi-brand-title {
+        font-size: 16.5px; font-weight: 700; letter-spacing: 0.2px; color: #ffffff;
       }
       .pbi-brand-sub {
-        font-weight: 400;
-        font-size: 13px;
-        color: #94a3b8;
-        border-left: 1px solid #334155;
-        padding-left: 8px;
+        font-size: 11.5px; color: #93c5fd; font-weight: 500; margin-left: 6px;
+        padding-left: 10px; border-left: 1px solid rgba(147, 197, 253, 0.35);
+      }
+      .pbi-header-right {
+        display: flex; align-items: center; gap: 12px;
+      }
+      .pbi-dataset-pill {
+        background: rgba(255, 255, 255, 0.10);
+        border: 1px solid rgba(147, 197, 253, 0.28);
+        border-radius: 20px; padding: 5px 14px;
+        font-size: 12px; color: #e2e8f0;
+        display: inline-flex; align-items: center; gap: 7px;
       }
 
-      .navbar-default .navbar-nav > li > a {
-        color: #cbd5e1 !important;
-        font-weight: 600;
-        font-size: 13px;
-        padding: 15px 14px !important;
-        border-bottom: 3px solid transparent;
+      /* ---- POWER BI WORKSPACE SHELL ---- */
+      .pbi-shell {
+        display: flex;
+        padding-top: 54px;
+        min-height: 100vh;
+      }
+
+      /* ---- LEFT NAVIGATION RAIL ---- */
+      .pbi-sidebar {
+        position: fixed; top: 54px; left: 0; bottom: 0; width: 228px;
+        background: #0f172a;
+        color: #cbd5e1;
+        display: flex; flex-direction: column;
+        padding: 14px 10px;
+        border-right: 1px solid #1e293b;
+        overflow-y: auto;
+        z-index: 900;
+      }
+      .pbi-nav-group {
+        font-size: 10.5px; font-weight: 700; text-transform: uppercase;
+        letter-spacing: 0.9px; color: #64748b;
+        padding: 10px 10px 6px 10px;
+      }
+      .pbi-nav-btn {
+        width: 100%; text-align: left;
+        background: transparent; border: 0;
+        color: #cbd5e1;
+        padding: 9px 12px; margin-bottom: 3px;
+        border-radius: 6px;
+        display: flex; align-items: center; gap: 10px;
+        font-size: 13px; font-weight: 500;
+        cursor: pointer;
+        border-left: 3px solid transparent;
         transition: all 0.15s ease;
       }
-      .navbar-default .navbar-nav > li > a:hover {
-        color: #ffffff !important;
-        background-color: rgba(255, 255, 255, 0.06) !important;
+      .pbi-nav-btn:hover {
+        background: rgba(255, 255, 255, 0.07);
+        color: #ffffff;
       }
-      .navbar-default .navbar-nav > .active > a,
-      .navbar-default .navbar-nav > .active > a:hover,
-      .navbar-default .navbar-nav > .active > a:focus {
-        background-color: #1e293b !important;
-        color: #ffffff !important;
-        border-bottom: 3px solid var(--pbi-gold) !important;
-      }
-
-      /* Ruban contextuel Power BI */
-      .pbi-ribbon {
-        background: #ffffff;
-        border-bottom: 1px solid var(--pbi-border);
-        padding: 8px 24px;
-        margin-bottom: 16px;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 12px;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-      }
-      .pbi-ribbon-left {
-        display: flex;
-        align-items: center;
-        gap: 14px;
-        flex-wrap: wrap;
-      }
-      .pbi-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        background: #f3f2f1;
-        border: 1px solid #edebe9;
-        color: #323130;
-        padding: 4px 10px;
-        border-radius: 4px;
-        font-size: 12px;
+      .pbi-nav-btn.active {
+        background: linear-gradient(90deg, rgba(40, 120, 189, 0.28) 0%, rgba(40, 120, 189, 0.08) 100%);
+        color: #ffffff;
         font-weight: 600;
+        border-left: 3px solid #38bdf8;
       }
-      .pbi-pill-accent {
-        background: #eff6fc;
-        border-color: #c7e0f4;
-        color: #005a9e;
+      .pbi-nav-icon {
+        width: 18px; text-align: center; color: #60a5fa; font-size: 13.5px;
+      }
+      .pbi-nav-btn.active .pbi-nav-icon { color: #38bdf8; }
+
+      .pbi-sidebar-footer {
+        margin-top: auto;
+        padding: 12px 10px 4px 10px;
+        border-top: 1px solid #1e293b;
+        font-size: 11px; color: #64748b;
       }
 
-      .container-fluid { padding-left: 22px; padding-right: 22px; max-width: 1600px; }
+      /* ---- MAIN CANVAS ---- */
+      .pbi-main {
+        margin-left: 228px;
+        flex: 1;
+        padding: 20px 26px 36px 26px;
+        min-width: 0;
+      }
 
-      /* En-tetes de page BI */
+      /* ---- POWER BI CARDS & TILES ---- */
       .page-title {
-        color: #111827;
-        font-weight: 700;
-        font-size: 21px;
-        margin: 4px 0 4px 0;
-        letter-spacing: -0.01em;
+        color: #0f172a; font-weight: 700; font-size: 21px;
+        margin: 0 0 4px 0;
       }
-      .pbi-page-sub {
-        color: var(--pbi-muted);
-        font-size: 13px;
-        margin-bottom: 16px;
+      .page-subtitle {
+        color: #64748b; font-size: 13px; margin: 0 0 18px 0;
       }
-
-      /* Tuiles / Cartes Power BI */
-      .panel, .well, .pbi-card {
-        background: var(--pbi-card) !important;
-        border: 1px solid var(--pbi-border) !important;
-        border-radius: 6px !important;
-        box-shadow: 0 1.6px 3.6px rgba(0, 0, 0, 0.06), 0 0.3px 0.9px rgba(0, 0, 0, 0.04) !important;
-        padding: 16px 18px !important;
-        margin-bottom: 16px;
+      .pbi-section-bar {
+        display: flex; justify-content: space-between; align-items: center;
+        border-bottom: 1px solid #e2e8f0;
+        padding-bottom: 10px; margin-bottom: 18px;
       }
-      .pbi-card-title {
-        font-size: 12px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: #484644;
-        border-bottom: 1px solid #f3f2f1;
-        padding-bottom: 8px;
-        margin: 0 0 12px 0;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
+      .well, .panel, .pbi-card {
+        background: #ffffff !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 8px !important;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06) !important;
+        padding: 16px 18px;
       }
-
-      /* Cartes KPI Power BI */
+      .pbi-tile-header {
+        font-size: 13.5px; font-weight: 700; color: #142b4a;
+        border-bottom: 1px solid #f1f5f9;
+        padding-bottom: 8px; margin-bottom: 12px;
+        display: flex; justify-content: space-between; align-items: center;
+      }
       .stat-card {
         background: #ffffff;
-        border: 1px solid var(--pbi-border);
-        border-top: 3px solid var(--pbi-blue);
-        border-radius: 6px;
-        padding: 14px 18px;
+        border: 1px solid #e2e8f0;
+        border-top: 3px solid #2878bd;
+        border-radius: 8px;
+        padding: 14px 16px;
         margin-bottom: 16px;
-        min-height: 102px;
-        box-shadow: 0 1.6px 3.6px rgba(0, 0, 0, 0.06);
-        transition: transform 0.12s ease, box-shadow 0.12s ease;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+        min-height: 94px;
       }
-      .stat-card:hover {
-        transform: translateY(-1px);
-        box-shadow: 0 4px 10px rgba(0, 0, 0, 0.09);
-      }
-      .stat-card.gold   { border-top-color: #f2c811; }
-      .stat-card.teal   { border-top-color: #0d9488; }
-      .stat-card.indigo { border-top-color: #4f46e5; }
-      .stat-card.amber  { border-top-color: #d97706; }
-
+      .stat-card.accent-navy { border-top-color: #142b4a; }
+      .stat-card.accent-teal { border-top-color: #0d9488; }
+      .stat-card.accent-amber { border-top-color: #d97706; }
       .stat-label {
-        color: var(--pbi-muted);
-        font-size: 11.5px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
+        color: #64748b; font-size: 11.5px; font-weight: 700;
+        text-transform: uppercase; letter-spacing: 0.5px;
       }
       .stat-number {
-        color: #111827;
-        font-size: 28px;
-        font-weight: 700;
-        line-height: 1.2;
-        margin-top: 6px;
-        font-variant-numeric: tabular-nums;
+        color: #0f172a; font-size: 26px; font-weight: 700;
+        margin-top: 6px; line-height: 1.1;
       }
       .stat-meta {
-        color: #605e5c;
-        font-size: 11.5px;
-        margin-top: 4px;
+        color: #64748b; font-size: 11.5px; margin-top: 5px;
       }
-
-      /* Boutons style Microsoft Fluent / Power BI */
-      .btn {
-        border-radius: 4px !important;
-        font-weight: 600 !important;
-        font-size: 12.5px !important;
-        padding: 7px 14px !important;
-        transition: background-color 0.12s ease;
+      .pbi-empty-state {
+        background: #ffffff;
+        border: 2px dashed #cbd5e1;
+        border-radius: 10px;
+        padding: 36px 24px;
+        text-align: center;
+        margin: 14px 0;
       }
       .btn-primary {
-        background-color: var(--pbi-blue) !important;
-        border-color: var(--pbi-blue) !important;
-        color: #ffffff !important;
+        background-color: #2463a6 !important; border-color: #2463a6 !important;
+        font-weight: 600; border-radius: 6px;
       }
-      .btn-primary:hover {
-        background-color: var(--pbi-blue-dark) !important;
-        border-color: var(--pbi-blue-dark) !important;
-      }
-      .btn-info {
-        background-color: #0f766e !important;
-        border-color: #0f766e !important;
-        color: #ffffff !important;
-      }
-      .btn-info:hover {
-        background-color: #115e59 !important;
-      }
-      .btn-success {
-        background-color: #107c10 !important;
-        border-color: #107c10 !important;
-      }
-      .btn-danger {
-        background-color: #a4262c !important;
-        border-color: #a4262c !important;
-      }
-
-      /* Inputs & Tableaux DT */
+      .btn-primary:hover { background-color: #142b4a !important; border-color: #142b4a !important; }
+      .btn { border-radius: 6px; font-weight: 600; }
+      .dataTables_wrapper { background: #ffffff; padding: 6px; border-radius: 6px; }
       .form-control, .selectize-input {
-        border-radius: 4px !important;
-        border-color: #c8c6c4 !important;
-        box-shadow: none !important;
+        border-radius: 6px !important; border-color: #cbd5e1 !important;
       }
-      .form-control:focus {
-        border-color: var(--pbi-blue) !important;
+
+      @media (max-width: 900px) {
+        .pbi-sidebar { width: 185px; }
+        .pbi-main { margin-left: 185px; padding: 14px; }
+        .pbi-brand-sub { display: none; }
       }
-      .dataTables_wrapper {
-        background: #ffffff;
-        padding: 6px 2px;
-        border-radius: 4px;
-      }
-      table.dataTable thead th {
-        background-color: #1b2432 !important;
-        color: #ffffff !important;
-        font-size: 12px;
-        font-weight: 600;
-        border-bottom: 2px solid var(--pbi-blue) !important;
-      }
-      table.dataTable tbody td {
-        font-size: 12.5px;
-        color: #323130;
-      }
-      .help-text, .help-block { color: var(--pbi-muted); font-size: 12px; }
     ")),
+    tags$script(HTML("
+      $(document).on('click', '.pbi-nav-btn', function() {
+        $('.pbi-nav-btn').removeClass('active');
+        $(this).addClass('active');
+      });
+      if (typeof Shiny !== 'undefined') {
+        Shiny.addCustomMessageHandler('pbi_activate_tab', function(tabId) {
+          $('.pbi-nav-btn').removeClass('active');
+          $('#' + tabId).addClass('active');
+        });
+      } else {
+        $(document).on('shiny:connected', function() {
+          Shiny.addCustomMessageHandler('pbi_activate_tab', function(tabId) {
+            $('.pbi-nav-btn').removeClass('active');
+            $('#' + tabId).addClass('active');
+          });
+        });
+      }
+    "))
+  ),
+
+  # ---- TOP BAR POWER BI (EPUREE) ----
+  div(
+    class = "pbi-header",
     div(
-      class = "pbi-ribbon",
-      div(
-        class = "pbi-ribbon-left",
+      class = "pbi-brand",
+      if (file.exists("logo/ahalab.png")) {
         div(
-          class = "pbi-pill pbi-pill-accent",
-          icon("database"),
-          tags$span("Source :"),
-          textOutput("topbar_source", inline = TRUE)
-        ),
-        uiOutput("topbar_quality_pill")
-      ),
-      div(
-        style = "display:flex; align-items:center; gap:10px;",
-        if (!nzchar(Sys.getenv("GEMINI_API_KEY"))) {
-          tags$div(
-            style = "display:flex; align-items:center; gap:6px;",
-            tags$label(`for` = "global_gemini_key",
-                       style = "margin:0; font-size:12px; font-weight:600; color:#323130;",
-                       icon("key"), " Cle Gemini :"),
-            tags$input(id = "global_gemini_key", type = "password",
-                       class = "form-control input-sm shiny-bound-input",
-                       placeholder = "AIza... (partagee sur tous les onglets)",
-                       style = "width:240px; display:inline-block;")
-          )
-        } else {
-          tags$span(
-            class = "pbi-pill",
-            style = "background:#dff6dd; border-color:#bad8b6; color:#107c10;",
-            icon("check-circle"), " GEMINI_API_KEY active"
-          )
-        }
-      )
-    )
-  ),
-
-  # ------------------------- 1. DASHBOARD (POWER BI CANVAS) -------------------------
-  tabPanel(
-    "Dashboard",
-    fluidPage(
-      h2("Vue Executive — Tableau de bord BI", class = "page-title"),
-      p(class = "pbi-page-sub", "Synthese instantanee des indicateurs cles, structure des donnees et niveau de qualite."),
-      fluidRow(
-        column(3, uiOutput("card_rows")),
-        column(3, uiOutput("card_cols")),
-        column(3, uiOutput("card_numeric")),
-        column(3, uiOutput("card_missing"))
-      ),
-      fluidRow(
-        column(
-          7,
-          div(
-            class = "pbi-card",
-            div(class = "pbi-card-title", tags$span("Apercu rapide du jeu de donnees"), tags$span(style = "color:#0078d4;", "Table")),
-            DTOutput("dashboard_preview")
-          )
-        ),
-        column(
-          5,
-          div(
-            class = "pbi-card",
-            div(class = "pbi-card-title", tags$span("Repartition des types & qualite"), tags$span(style = "color:#0d9488;", "Profil")),
-            plotOutput("type_plot", height = "250px"),
-            hr(style = "margin:10px 0;"),
-            uiOutput("dashboard_quality_bar")
-          )
+          class = "pbi-logo-wrap",
+          tags$img(src = "logo/ahalab.png", alt = "AHALAB Logo", class = "pbi-logo-img")
         )
-      ),
+      },
+      span(class = "pbi-brand-title", "AHALAB Intelligence"),
+      span(class = "pbi-brand-sub", "Business Intelligence & Explainable AI")
+    ),
+    div(
+      class = "pbi-header-right",
       div(
-        class = "pbi-card",
-        div(class = "pbi-card-title", tags$span("Metadonnees de la source active"), tags$span("Infos")),
-        verbatimTextOutput("data_source")
+        class = "pbi-dataset-pill",
+        icon("database"),
+        textOutput("topbar_source", inline = TRUE)
       )
     )
   ),
 
-  # ------------------------- 2. EXPLORATION -------------------------
-  tabPanel(
-    "Exploration",
-    fluidPage(
-      h2("Importation & Exploration des donnees", class = "page-title"),
-      p(class = "pbi-page-sub", "Importez un fichier CSV ou Excel et inspectez chaque colonne."),
-      fluidRow(
-        column(
-          4,
+  # ---- CORPS PRINCIPAL : SIDEBAR + WORKSPACE ----
+  div(
+    class = "pbi-shell",
+
+    # Barre laterale gauche style Power BI
+    div(
+      class = "pbi-sidebar",
+      div(class = "pbi-nav-group", "Donnees & Vue"),
+      pbi_nav_item("nav_dashboard", "Dashboard", "chart-pie", active = TRUE),
+      pbi_nav_item("nav_exploration", "Exploration", "table"),
+      pbi_nav_item("nav_quality", "Data Quality", "shield-halved"),
+
+      div(class = "pbi-nav-group", "Analytique & Studio"),
+      pbi_nav_item("nav_stats", "Analyse statistique", "calculator"),
+      pbi_nav_item("nav_dataviz", "Data Visualisation", "chart-column"),
+      pbi_nav_item("nav_advanced", "Analyse avancee", "diagram-project"),
+
+      div(class = "pbi-nav-group", "Intelligence & Rapports"),
+      pbi_nav_item("nav_consultant", "Consultant IA", "brain"),
+      pbi_nav_item("nav_export", "Rapports & Export", "file-pdf"),
+
+      div(
+        class = "pbi-sidebar-footer",
+        "AHALAB Intelligence v2.0",
+        tags$br(),
+        "Workspace BI & XAI"
+      )
+    ),
+
+    # Zone centrale de contenu
+    div(
+      class = "pbi-main",
+      tabsetPanel(
+        id = "main_nav",
+        type = "hidden",
+
+        # -------- 1. DASHBOARD --------
+        tabPanelBody(
+          "nav_dashboard",
+          div(
+            class = "pbi-section-bar",
+            div(
+              h2("Tableau de bord executif", class = "page-title"),
+              p("Importez votre jeu de donnees puis verifiez sa qualite avant de lancer vos analyses.", class = "page-subtitle")
+            ),
+            div(
+              style = "display:flex; gap:8px;",
+              actionButton("dash_goto_quality", "Verifier Data Quality", class = "btn-info btn-sm", icon = icon("shield-halved")),
+              actionButton("quick_goto_export", "Generer un rapport", class = "btn-primary btn-sm", icon = icon("file-export"))
+            )
+          ),
+
+          # Carte d'importation directe sur le Dashboard
           div(
             class = "pbi-card",
-            div(class = "pbi-card-title", "Connecteur de donnees"),
-            fileInput("file", "Importer un fichier CSV ou Excel", accept = c(".csv", ".xlsx", ".xls")),
-            selectInput("sheet", "Feuille Excel", choices = NULL),
-            checkboxInput("header", "La premiere ligne contient les noms des colonnes", TRUE),
-            actionButton("reset_demo", "Recharger les donnees de demonstration", class = "btn-default", width = "100%"),
-            br(), br(),
-            helpText("Formats acceptes : CSV, XLSX et XLS.")
+            style = "margin-bottom:16px; border-left: 4px solid #2878bd !important;",
+            div(
+              class = "pbi-tile-header",
+              span("Importer des donnees (CSV / Excel)"),
+              span(style = "color:#64748b; font-size:11.5px; font-weight:500;", "Aucune donnee prechargee au demarrage")
+            ),
+            fluidRow(
+              column(
+                5,
+                fileInput("dash_file", NULL,
+                          buttonLabel = "Upload Data (CSV / Excel)",
+                          placeholder = "Aucun fichier selectionne...",
+                          accept = c(".csv", ".xlsx", ".xls"))
+              ),
+              column(
+                3,
+                selectInput("dash_sheet", "Feuille Excel (si .xlsx/.xls)", choices = NULL)
+              ),
+              column(
+                2,
+                div(style = "padding-top:24px;",
+                    checkboxInput("dash_header", "En-tetes 1ere ligne", TRUE))
+              ),
+              column(
+                2,
+                div(style = "padding-top:22px; text-align:right;",
+                    uiOutput("dash_quality_btn_ui"))
+              )
+            )
+          ),
+
+          # Alerte automatique si NULL / NaN / doublons detectes apres upload
+          uiOutput("dash_quality_alert"),
+
+          # Contenu analytique du Dashboard (vide au demarrage, rempli apres upload)
+          uiOutput("dashboard_content_ui")
+        ),
+
+        # -------- 2. EXPLORATION --------
+        tabPanelBody(
+          "nav_exploration",
+          div(
+            class = "pbi-section-bar",
+            div(
+              h2("Exploration & Importation des donnees", class = "page-title"),
+              p("Chargez vos fichiers CSV ou Excel et inspectez la structure detaillee de chaque colonne.", class = "page-subtitle")
+            )
+          ),
+          fluidRow(
+            column(
+              4,
+              div(
+                class = "pbi-card",
+                div(class = "pbi-tile-header", span("Source de donnees (CSV / Excel)"), icon("upload")),
+                fileInput("file", "Importer un fichier CSV ou Excel",
+                          buttonLabel = "Upload Data",
+                          accept = c(".csv", ".xlsx", ".xls")),
+                selectInput("sheet", "Feuille Excel", choices = NULL),
+                checkboxInput("header", "La premiere ligne contient les noms des colonnes", TRUE),
+                actionButton("clear_data", "Vider les donnees", class = "btn-default", width = "100%"),
+                br(), br(),
+                helpText("Formats acceptes : CSV, XLSX et XLS.")
+              )
+            ),
+            column(
+              8,
+              div(
+                class = "pbi-card",
+                div(class = "pbi-tile-header", span("Vue Tabulaire Complete"), icon("table")),
+                DTOutput("data_table")
+              )
+            )
+          ),
+          br(),
+          div(
+            class = "pbi-card",
+            div(class = "pbi-tile-header", span("Dictionnaire et structure des variables")),
+            DTOutput("summary_table"),
+            br(),
+            tags$details(
+              tags$summary(style = "cursor:pointer; color:#2463a6; font-weight:600;", "Afficher la structure brute R (str)"),
+              br(),
+              verbatimTextOutput("structure_text")
+            )
           )
         ),
-        column(
-          8,
+
+        # -------- 3. DATA QUALITY --------
+        tabPanelBody(
+          "nav_quality",
           div(
-            class = "pbi-card",
-            div(class = "pbi-card-title", "Table des donnees (filtrable)"),
-            DTOutput("data_table")
+            class = "pbi-section-bar",
+            div(
+              h2("Automatic Data Quality & Nettoyage", class = "page-title"),
+              p("Diagnostic automatique des valeurs manquantes (NULL/NA/NaN), doublons et cellules vides.", class = "page-subtitle")
+            ),
+            uiOutput("quality_actions_ui")
+          ),
+          uiOutput("quality_warning_banner"),
+          fluidRow(
+            column(4, uiOutput("quality_score_card")),
+            column(
+              8,
+              div(
+                class = "pbi-card",
+                div(class = "pbi-tile-header", span("Anomalies & Problemes detectes")),
+                DTOutput("quality_issues")
+              )
+            )
+          ),
+          br(),
+          fluidRow(
+            column(
+              7,
+              div(
+                class = "pbi-card",
+                div(class = "pbi-tile-header", span("Detail NULL / NA / NaN par colonne")),
+                DTOutput("quality_col_details")
+              )
+            ),
+            column(
+              5,
+              div(
+                class = "pbi-card",
+                div(class = "pbi-tile-header", span("Recommandations de nettoyage")),
+                uiOutput("quality_recommendations"),
+                helpText("Les donnees originales ne sont modifiees que si vous cliquez sur 'Nettoyer les donnees'.")
+              )
+            )
           )
-        )
-      ),
-      div(
-        class = "pbi-card",
-        div(class = "pbi-card-title", "Structure et profil des variables"),
-        verbatimTextOutput("structure_text"),
-        DTOutput("summary_table")
-      )
-    )
-  ),
-
-  # ------------------------- 3. DATA QUALITY -------------------------
-  tabPanel(
-    "Data Quality",
-    fluidPage(
-      h2("Automatic Data Quality", class = "page-title"),
-      p(class = "pbi-page-sub", "Audit automatique de completude, doublons et anomalies structurelles."),
-      fluidRow(
-        column(4, uiOutput("quality_score_card")),
-        column(
-          8,
-          div(
-            class = "pbi-card",
-            div(class = "pbi-card-title", "Problemes detectes"),
-            DTOutput("quality_issues")
-          )
-        )
-      ),
-      div(
-        class = "pbi-card",
-        div(class = "pbi-card-title", "Recommandations de nettoyage"),
-        uiOutput("quality_recommendations"),
-        helpText("Les donnees originales ne sont pas modifiees automatiquement.")
-      )
-    )
-  ),
-
-  # ------------------------- 4. ANALYSE STATISTIQUE -------------------------
-  tabPanel(
-    "Analyse statistique",
-    fluidPage(
-      h2("Analyse statistique descriptive", class = "page-title"),
-      p(class = "pbi-page-sub", "Indicateurs de tendance centrale, dispersion et distribution des modalites."),
-      fluidRow(
-        column(4, div(class = "pbi-card", div(class = "pbi-card-title", "Variable numerique"), uiOutput("numeric_select_ui"))),
-        column(8, div(class = "pbi-card", div(class = "pbi-card-title", "Indicateurs statistiques"), DTOutput("descriptive_table")))
-      ),
-      fluidRow(
-        column(4, div(class = "pbi-card", div(class = "pbi-card-title", "Variable qualitative"), uiOutput("categorical_select_ui"))),
-        column(8, div(class = "pbi-card", div(class = "pbi-card-title", "Frequences et proportions"), DTOutput("frequency_table")))
-      )
-    )
-  ),
-
-  # ------------------------- 5. DATA VISUALISATION STUDIO + EXPLAINABLE AI -------------------------
-  tabPanel(
-    "Data Visualisation",
-    data_visualisation_ui("visualisation")
-  ),
-
-  # ------------------------- 6. ANALYSE AVANCEE -------------------------
-  tabPanel(
-    "Analyse avancee",
-    fluidPage(
-      h2("Correlation et regression", class = "page-title"),
-      p(class = "pbi-page-sub", "Etude des relations lineaires entre variables numeriques."),
-      div(
-        class = "pbi-card",
-        div(class = "pbi-card-title", "Matrice de correlation (Pearson)"),
-        p(class = "help-text", "La correlation est calculee uniquement entre les variables numeriques."),
-        DTOutput("correlation_table")
-      ),
-      div(
-        class = "pbi-card",
-        div(class = "pbi-card-title", "Regression lineaire simple"),
-        fluidRow(
-          column(3, uiOutput("reg_x_ui")),
-          column(3, uiOutput("reg_y_ui")),
-          column(6, verbatimTextOutput("regression_text"))
         ),
-        plotOutput("regression_plot", height = "380px")
+
+        # -------- 4. ANALYSE STATISTIQUE --------
+        tabPanelBody(
+          "nav_stats",
+          div(
+            class = "pbi-section-bar",
+            div(
+              h2("Analyse statistique descriptive", class = "page-title"),
+              p("Indicateurs de tendance centrale, dispersion et tables de frequences.", class = "page-subtitle")
+            )
+          ),
+          fluidRow(
+            column(
+              4,
+              div(class = "pbi-card",
+                  div(class = "pbi-tile-header", span("Variable numerique")),
+                  uiOutput("numeric_select_ui"))
+            ),
+            column(
+              8,
+              div(class = "pbi-card",
+                  div(class = "pbi-tile-header", span("Indicateurs descriptifs")),
+                  DTOutput("descriptive_table"))
+            )
+          ),
+          br(),
+          fluidRow(
+            column(
+              4,
+              div(class = "pbi-card",
+                  div(class = "pbi-tile-header", span("Variable qualitative")),
+                  uiOutput("categorical_select_ui"))
+            ),
+            column(
+              8,
+              div(class = "pbi-card",
+                  div(class = "pbi-tile-header", span("Distribution des frequences")),
+                  DTOutput("frequency_table"))
+            )
+          )
+        ),
+
+        # -------- 5. DATA VISUALISATION + EXPLAINABLE AI --------
+        tabPanelBody(
+          "nav_dataviz",
+          data_visualisation_ui("visualisation")
+        ),
+
+        # -------- 6. ANALYSE AVANCEE --------
+        tabPanelBody(
+          "nav_advanced",
+          div(
+            class = "pbi-section-bar",
+            div(
+              h2("Analyse avancee : Correlation & Regression", class = "page-title"),
+              p("Matrice des correlations numeriques et modelisation par regression lineaire simple.", class = "page-subtitle")
+            )
+          ),
+          div(
+            class = "pbi-card",
+            div(class = "pbi-tile-header", span("Matrice de correlation (variables numeriques)")),
+            DTOutput("correlation_table")
+          ),
+          br(),
+          fluidRow(
+            column(
+              4,
+              div(
+                class = "pbi-card",
+                div(class = "pbi-tile-header", span("Parametres de regression")),
+                uiOutput("reg_x_ui"),
+                uiOutput("reg_y_ui")
+              )
+            ),
+            column(
+              8,
+              div(
+                class = "pbi-card",
+                div(class = "pbi-tile-header", span("Nuage de points & droite de regression")),
+                plotOutput("regression_plot", height = "340px")
+              )
+            )
+          ),
+          br(),
+          div(
+            class = "pbi-card",
+            div(class = "pbi-tile-header", span("Resume statistique du modele lineaire")),
+            verbatimTextOutput("regression_text")
+          )
+        ),
+
+        # -------- 7. CONSULTANT IA + EXPLAINABLE AI --------
+        tabPanelBody(
+          "nav_consultant",
+          ai_consultant_ui("ai")
+        ),
+
+        # -------- 8. AUTOMATIC PROFESSIONAL REPORT & EXPORT --------
+        tabPanelBody(
+          "nav_export",
+          exportation_ui("export_studio")
+        )
       )
     )
-  ),
-
-  # ------------------------- 7. CONSULTANT IA -------------------------
-  tabPanel(
-    "Consultant IA",
-    ai_consultant_ui("ai")
-  ),
-
-  # ------------------------- 8. EXPORTATION & RAPPORTS -------------------------
-  tabPanel(
-    "Exportation",
-    exportation_ui("export_studio")
   )
 )
 
@@ -558,59 +685,57 @@ ui <- navbarPage(
 
 server <- function(input, output, session) {
 
+  # Demarrage VIDE : aucune donnee prechargee
   rv <- reactiveValues(
-    data         = make_demo_data(),
-    source       = demo_source_label(),
-    excel_sheets = character(0)
+    data         = NULL,
+    raw_data     = NULL,
+    source       = "Aucune donnee chargee",
+    last_upload  = NULL,
+    excel_sheets = character(0),
+    is_cleaned   = FALSE
   )
 
-  shared_key_r <- reactive({
-    k <- if (!is.null(input$global_gemini_key)) trimws(input$global_gemini_key) else ""
-    if (nzchar(k)) k else trimws(Sys.getenv("GEMINI_API_KEY", unset = ""))
+  # Navigation Power BI sidebar
+  nav_ids <- c(
+    "nav_dashboard", "nav_exploration", "nav_quality",
+    "nav_stats", "nav_dataviz", "nav_advanced",
+    "nav_consultant", "nav_export"
+  )
+  lapply(nav_ids, function(nid) {
+    observeEvent(input[[nid]], {
+      updateTabsetPanel(session, "main_nav", selected = nid)
+    }, ignoreInit = TRUE)
   })
+
+  switch_to_tab <- function(tab_id) {
+    updateTabsetPanel(session, "main_nav", selected = tab_id)
+    session$sendCustomMessage("pbi_activate_tab", tab_id)
+  }
+
+  observeEvent(input$quick_goto_export, { switch_to_tab("nav_export") }, ignoreInit = TRUE)
+  observeEvent(input$dash_goto_quality, { switch_to_tab("nav_quality") }, ignoreInit = TRUE)
+  observeEvent(input$alert_goto_quality, { switch_to_tab("nav_quality") }, ignoreInit = TRUE)
 
   output$topbar_source <- renderText({
-    d <- data_current()
-    sprintf("%s (%s x %d)", rv$source, format(nrow(d), big.mark = " "), ncol(d))
+    if (is.null(rv$data)) return("Aucune donnee chargee")
+    d <- as.data.frame(rv$data)
+    sprintf("%s | %s lignes x %d col.", rv$source, format(nrow(d), big.mark = " "), ncol(d))
   })
 
-  output$topbar_quality_pill <- renderUI({
-    q <- quality_report()
-    col <- if (q$score >= 75) "#107c10" else if (q$score >= 60) "#c77700" else "#a4262c"
-    bg  <- if (q$score >= 75) "#dff6dd" else if (q$score >= 60) "#fff4ce" else "#fde7e9"
-    tags$span(
-      class = "pbi-pill",
-      style = sprintf("background:%s; color:%s; border-color:transparent;", bg, col),
-      icon("shield-halved"),
-      sprintf("Qualite : %d/100 (%s)", q$score, q$status)
-    )
-  })
-
-  # Mise a jour des feuilles Excel a l'import
-  observeEvent(input$file, {
-    req(input$file)
-    ext <- tolower(tools::file_ext(input$file$name))
-    if (ext %in% c("xlsx", "xls")) {
-      sheets <- tryCatch(readxl::excel_sheets(input$file$datapath), error = function(e) character(0))
-      rv$excel_sheets <- sheets
-      updateSelectInput(session, "sheet", choices = sheets, selected = if (length(sheets)) sheets[1] else NULL)
-    } else {
-      rv$excel_sheets <- character(0)
-      updateSelectInput(session, "sheet", choices = character(0))
-    }
-  }, ignoreInit = TRUE)
-
-  load_uploaded_file <- function() {
-    req(input$file)
-    ext <- tolower(tools::file_ext(input$file$name))
+  # Helper commun d'import CSV / Excel (utilise par Dashboard ET Exploration)
+  handle_uploaded_file <- function(file_info, sheet_val = NULL, use_header = TRUE) {
+    req(file_info)
+    ext <- tolower(tools::file_ext(file_info$name))
     loaded <- tryCatch({
       if (ext == "csv") {
-        read.csv(input$file$datapath, header = isTRUE(input$header),
-                 stringsAsFactors = FALSE, check.names = TRUE, fileEncoding = "UTF-8")
+        read.csv(file_info$datapath, header = isTRUE(use_header),
+                 stringsAsFactors = FALSE, check.names = TRUE, fileEncoding = "UTF-8",
+                 na.strings = c("", "NA", "N/A", "NULL", "null", "NaN", "nan"))
       } else if (ext %in% c("xlsx", "xls")) {
-        selected_sheet <- input$sheet
-        if (is.null(selected_sheet) || !nzchar(selected_sheet)) selected_sheet <- 1
-        readxl::read_excel(input$file$datapath, sheet = selected_sheet, col_names = isTRUE(input$header))
+        sel <- sheet_val
+        if (is.null(sel) || !nzchar(sel)) sel <- 1
+        readxl::read_excel(file_info$datapath, sheet = sel, col_names = isTRUE(use_header),
+                           na = c("", "NA", "N/A", "NULL", "null", "NaN", "nan"))
       } else {
         stop("Format non supporte. Choisissez un fichier CSV ou Excel.")
       }
@@ -621,33 +746,125 @@ server <- function(input, output, session) {
 
     if (!is.null(loaded)) {
       loaded <- as.data.frame(loaded, check.names = TRUE)
-      if (ncol(loaded) == 0) {
-        showNotification("Le fichier ne contient aucune colonne.", type = "error")
+      if (ncol(loaded) == 0 || nrow(loaded) == 0) {
+        showNotification("Le fichier est vide ou ne contient aucune colonne.", type = "error")
       } else {
         names(loaded) <- make.unique(names(loaded))
         loaded <- convert_numeric_columns(loaded)
+        rv$raw_data <- loaded
         rv$data <- loaded
-        rv$source <- input$file$name
-        showNotification("Fichier importe avec succes.", type = "message")
+        rv$source <- file_info$name
+        rv$is_cleaned <- FALSE
+        rv$last_upload <- file_info
+
+        # Diagnostic qualite immediat apres upload
+        q <- tryCatch(data_quality_report(loaded), error = function(e) NULL)
+        if (!is.null(q)) {
+          total_issues <- q$missing_count + q$invalid_count
+          pct_issues <- round(100 * total_issues / max(1, nrow(loaded) * ncol(loaded)), 2)
+          if (pct_issues >= 5 || q$score < 85 || q$duplicate_count > 0) {
+            showNotification(
+              sprintf(
+                "Qualite des donnees (%d/100) : %d valeur(s) manquante(s)/NaN (%.1f%%) et %d doublon(s) detecte(s). Il est recommande de nettoyer vos donnees !",
+                q$score, total_issues, pct_issues, q$duplicate_count
+              ),
+              type = "warning", duration = 12
+            )
+          } else {
+            showNotification("Fichier importe avec succes. Qualite des donnees satisfaisante.", type = "message")
+          }
+        }
       }
     }
   }
 
-  observeEvent(input$file, { load_uploaded_file() }, ignoreInit = TRUE)
-  observeEvent(input$sheet, {
-    if (!is.null(input$file) && tolower(tools::file_ext(input$file$name)) %in% c("xlsx", "xls")) {
-      load_uploaded_file()
+  # Upload depuis Dashboard
+  observeEvent(input$dash_file, {
+    req(input$dash_file)
+    ext <- tolower(tools::file_ext(input$dash_file$name))
+    if (ext %in% c("xlsx", "xls")) {
+      sheets <- tryCatch(readxl::excel_sheets(input$dash_file$datapath), error = function(e) character(0))
+      rv$excel_sheets <- sheets
+      updateSelectInput(session, "dash_sheet", choices = sheets, selected = if (length(sheets)) sheets[1] else NULL)
+      updateSelectInput(session, "sheet", choices = sheets, selected = if (length(sheets)) sheets[1] else NULL)
+      handle_uploaded_file(input$dash_file, if (length(sheets)) sheets[1] else NULL, input$dash_header)
+    } else {
+      rv$excel_sheets <- character(0)
+      updateSelectInput(session, "dash_sheet", choices = character(0))
+      updateSelectInput(session, "sheet", choices = character(0))
+      handle_uploaded_file(input$dash_file, NULL, input$dash_header)
     }
   }, ignoreInit = TRUE)
 
-  observeEvent(input$reset_demo, {
-    rv$data <- make_demo_data()
-    rv$source <- demo_source_label()
-    showNotification("Les donnees de demonstration sont rechargees.")
+  observeEvent(input$dash_sheet, {
+    if (!is.null(input$dash_file) && tolower(tools::file_ext(input$dash_file$name)) %in% c("xlsx", "xls")) {
+      handle_uploaded_file(input$dash_file, input$dash_sheet, input$dash_header)
+    }
+  }, ignoreInit = TRUE)
+
+  # Upload depuis Exploration
+  observeEvent(input$file, {
+    req(input$file)
+    ext <- tolower(tools::file_ext(input$file$name))
+    if (ext %in% c("xlsx", "xls")) {
+      sheets <- tryCatch(readxl::excel_sheets(input$file$datapath), error = function(e) character(0))
+      rv$excel_sheets <- sheets
+      updateSelectInput(session, "sheet", choices = sheets, selected = if (length(sheets)) sheets[1] else NULL)
+      updateSelectInput(session, "dash_sheet", choices = sheets, selected = if (length(sheets)) sheets[1] else NULL)
+      handle_uploaded_file(input$file, if (length(sheets)) sheets[1] else NULL, input$header)
+    } else {
+      rv$excel_sheets <- character(0)
+      updateSelectInput(session, "sheet", choices = character(0))
+      updateSelectInput(session, "dash_sheet", choices = character(0))
+      handle_uploaded_file(input$file, NULL, input$header)
+    }
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$sheet, {
+    if (!is.null(input$file) && tolower(tools::file_ext(input$file$name)) %in% c("xlsx", "xls")) {
+      handle_uploaded_file(input$file, input$sheet, input$header)
+    }
+  }, ignoreInit = TRUE)
+
+  # Vider les donnees
+  observeEvent(input$clear_data, {
+    rv$data <- NULL
+    rv$raw_data <- NULL
+    rv$source <- "Aucune donnee chargee"
+    rv$is_cleaned <- FALSE
+    showNotification("Les donnees ont ete videes.", type = "message")
+  })
+
+  # Nettoyage des donnees a la demande (Dashboard ou onglet Data Quality)
+  perform_cleaning <- function() {
+    req(rv$data)
+    res <- clean_dataset_safely(rv$data)
+    rv$data <- res$data
+    rv$is_cleaned <- TRUE
+    showNotification(
+      sprintf(
+        "Nettoyage effectue : %d ligne(s) retiree(s) (dont %d doublon(s)), %d colonne(s) vide(s) retiree(s), %d cellule(s) NA/NaN imputee(s).",
+        res$removed_rows, res$removed_dups, res$removed_cols, res$imputed_cells
+      ),
+      type = "message", duration = 10
+    )
+  }
+
+  observeEvent(input$dash_clean_btn, { perform_cleaning() })
+  observeEvent(input$quality_clean_btn, { perform_cleaning() })
+
+  observeEvent(input$restore_raw_btn, {
+    req(rv$raw_data)
+    rv$data <- rv$raw_data
+    rv$is_cleaned <- FALSE
+    showNotification("Donnees originales restaurees.", type = "message")
   })
 
   data_current <- reactive({
-    req(rv$data)
+    validate(
+      need(!is.null(rv$data) && is.data.frame(rv$data) && nrow(rv$data) > 0,
+           "Aucune donnee chargee. Importez un fichier CSV ou Excel depuis le Dashboard.")
+    )
     as.data.frame(rv$data)
   })
 
@@ -662,23 +879,115 @@ server <- function(input, output, session) {
   })
 
   # ---------------- MODULES INTEGRES ----------------
-  ai_consultant_server("ai", data = data_current, source_name = reactive(rv$source), shared_api_key = shared_key_r)
-  data_visualisation_server("visualisation", data = data_current, shared_api_key = shared_key_r)
-  exportation_server("export_studio", data = data_current, source_name = reactive(rv$source), shared_api_key = shared_key_r)
+  ai_consultant_server("ai", data = data_current, source_name = reactive(rv$source))
+  data_visualisation_server("visualisation", data = data_current)
+  exportation_server("export_studio", data = data_current, source_name = reactive(rv$source))
 
-  # ---------------- AUTOMATIC DATA QUALITY ----------------
+  # ---------------- DATA QUALITY ----------------
   quality_report <- reactive({
     data_quality_report(data_current())
   })
 
+  output$dash_quality_btn_ui <- renderUI({
+    if (is.null(rv$data)) return(NULL)
+    actionButton("dash_goto_quality_2", "Verifier Data Quality",
+                 class = "btn-warning btn-sm", icon = icon("shield-halved"))
+  })
+  observeEvent(input$dash_goto_quality_2, { switch_to_tab("nav_quality") }, ignoreInit = TRUE)
+
+  # Alerte claire sur le Dashboard si beaucoup de NULL / NA / NaN / doublons
+  output$dash_quality_alert <- renderUI({
+    if (is.null(rv$data)) return(NULL)
+    d <- as.data.frame(rv$data)
+    q <- data_quality_report(d)
+    total_bad <- q$missing_count + q$invalid_count
+    pct_bad <- round(100 * total_bad / max(1, nrow(d) * ncol(d)), 2)
+    needs_clean <- (pct_bad >= 5) || (q$score < 85) || (total_bad >= 10) || (q$duplicate_count > 0)
+
+    if (needs_clean) {
+      div(
+        class = "alert alert-warning",
+        style = "border-left: 5px solid #d97706; background:#fffbeb; color:#78350f; border-radius:8px; padding:14px 18px; margin-bottom:16px;",
+        fluidRow(
+          column(
+            8,
+            tags$strong(icon("triangle-exclamation"), " Alerte Qualite des Donnees — Nettoyage recommande !"),
+            tags$p(
+              style = "margin:5px 0 0 0; font-size:13px;",
+              sprintf(
+                "Votre fichier contient %d valeur(s) manquante(s)/NaN/NULL (%.2f%%), %d cellule(s) invalide(s) et %d ligne(s) dupliquee(s) (Score : %d/100). Nettoyez vos donnees pour eviter des biais dans les graphiques et analyses.",
+                q$missing_count, pct_bad, q$invalid_count, q$duplicate_count, q$score
+              )
+            )
+          ),
+          column(
+            4,
+            style = "text-align:right; padding-top:6px;",
+            actionButton("alert_goto_quality", "Voir Data Quality", class = "btn-default btn-sm", icon = icon("magnifying-glass")),
+            actionButton("dash_clean_btn", "Nettoyer les donnees", class = "btn-warning btn-sm",
+                         icon = icon("broom"), style = "margin-left:6px;")
+          )
+        )
+      )
+    } else {
+      div(
+        class = "alert alert-success",
+        style = "border-left: 5px solid #1b7f3b; background:#f0fdf4; color:#14532d; border-radius:8px; padding:10px 16px; margin-bottom:16px;",
+        fluidRow(
+          column(
+            8,
+            tags$strong(icon("check-circle"), sprintf(" Qualite des donnees : %d/100 (%s)", q$score, q$status)),
+            if (isTRUE(rv$is_cleaned)) tags$span(style = "margin-left:8px; font-size:12px;", "(Donnees nettoyees)")
+          ),
+          column(
+            4,
+            style = "text-align:right;",
+            actionButton("alert_goto_quality", "Details Data Quality", class = "btn-default btn-xs"),
+            if (isTRUE(rv$is_cleaned)) {
+              actionButton("restore_raw_btn", "Restaurer brut", class = "btn-default btn-xs", style = "margin-left:6px;")
+            }
+          )
+        )
+      )
+    }
+  })
+
+  output$quality_actions_ui <- renderUI({
+    if (is.null(rv$data)) return(NULL)
+    div(
+      style = "display:flex; gap:8px;",
+      actionButton("quality_clean_btn", "Nettoyer les donnees (NULL / NaN / doublons)",
+                   class = "btn-warning btn-sm", icon = icon("broom")),
+      if (isTRUE(rv$is_cleaned)) {
+        actionButton("restore_raw_btn", "Restaurer donnees originales",
+                     class = "btn-default btn-sm", icon = icon("rotate-left"))
+      }
+    )
+  })
+
+  output$quality_warning_banner <- renderUI({
+    d <- data_current()
+    q <- quality_report()
+    total_bad <- q$missing_count + q$invalid_count
+    pct_bad <- round(100 * total_bad / max(1, nrow(d) * ncol(d)), 2)
+    if (pct_bad >= 5 || q$score < 85 || q$duplicate_count > 0) {
+      div(
+        class = "alert alert-danger",
+        style = "border-left: 5px solid #b3261e; border-radius:8px;",
+        tags$strong(icon("exclamation-circle"), " Beaucoup de valeurs NULL / NA / NaN ou doublons detectes : "),
+        sprintf("%d manquants (%.2f%%), %d invalides, %d doublons. Cliquez sur 'Nettoyer les donnees' ci-dessus pour assainir le jeu de donnees.",
+                q$missing_count, pct_bad, q$invalid_count, q$duplicate_count)
+      )
+    } else NULL
+  })
+
   output$quality_score_card <- renderUI({
     q <- quality_report()
-    score_color <- if (q$score >= 75) "#107c10" else if (q$score >= 60) "#c77700" else "#a4262c"
+    score_color <- if (q$score >= 75) "#1b7f3b" else if (q$score >= 60) "#c77700" else "#b3261e"
     div(
-      class = "stat-card",
-      style = paste0("border-top-color:", score_color, ";"),
+      class = "stat-card accent-teal",
       div(class = "stat-label", "Data Quality Score"),
-      div(class = "stat-number", style = paste0("color:", score_color, ";"), paste0(q$score, " / 100")),
+      div(class = "stat-number", style = paste0("color:", score_color, ";"), paste0(q$score, "/100")),
       div(class = "stat-meta", tags$strong(q$status))
     )
   })
@@ -687,54 +996,115 @@ server <- function(input, output, session) {
     datatable(quality_report()$issues, options = list(dom = "t", paging = FALSE, searching = FALSE), rownames = FALSE)
   })
 
+  output$quality_col_details <- renderDT({
+    d <- data_current()
+    det <- data.frame(
+      Colonne = names(d),
+      Type = vapply(d, function(x) class(x)[1], character(1)),
+      NULL_NA_NaN = vapply(d, function(x) sum(is.na(x)) + if (is.numeric(x)) sum(!is.na(x) & !is.finite(x)) else 0L, integer(1)),
+      Pourcentage_NA = vapply(d, function(x) round(100 * mean(is.na(x)), 2), numeric(1)),
+      Cellules_vides = vapply(d, function(x) if (is.character(x)) sum(!is.na(x) & trimws(x) == "") else 0L, integer(1)),
+      stringsAsFactors = FALSE
+    )
+    det <- det[order(det$NULL_NA_NaN, decreasing = TRUE), , drop = FALSE]
+    datatable(det, options = list(pageLength = 10, scrollX = TRUE), rownames = FALSE)
+  })
+
   output$quality_recommendations <- renderUI({
     tags$ul(lapply(quality_report()$recommendations, tags$li))
   })
 
-  # ---------------- DASHBOARD (POWER BI KPI & VISUALS) ----------------
+  # ---------------- DASHBOARD (VIDE AU DEMARRAGE) ----------------
+  output$dashboard_content_ui <- renderUI({
+    if (is.null(rv$data)) {
+      return(
+        div(
+          class = "pbi-empty-state",
+          tags$div(style = "font-size:38px; color:#2878bd; margin-bottom:10px;", icon("cloud-arrow-up")),
+          h3(style = "color:#142b4a; margin-top:0;", "Aucune donnee chargee pour le moment"),
+          p(style = "color:#64748b; max-width:560px; margin:0 auto 12px auto;",
+            "Utilisez le bouton 'Upload Data (CSV / Excel)' ci-dessus pour importer votre fichier. Des l'importation, AHALAB Intelligence affichera les KPIs, verifiera les valeurs NULL/NaN et activera tous les modules analytiques.")
+        )
+      )
+    }
+
+    tagList(
+      fluidRow(
+        column(3, uiOutput("card_rows")),
+        column(3, uiOutput("card_cols")),
+        column(3, uiOutput("card_numeric")),
+        column(3, uiOutput("card_quality_kpi"))
+      ),
+      fluidRow(
+        column(
+          7,
+          div(
+            class = "pbi-card",
+            div(class = "pbi-tile-header", span("Apercu matriciel des donnees"), span(style = "color:#64748b; font-size:11px; font-weight:500;", "8 premieres lignes")),
+            DTOutput("dashboard_preview")
+          )
+        ),
+        column(
+          5,
+          div(
+            class = "pbi-card",
+            div(class = "pbi-tile-header", span("Repartition des types de variables"), span(style = "color:#64748b; font-size:11px; font-weight:500;", "Structure")),
+            plotOutput("type_plot", height = "290px")
+          )
+        )
+      ),
+      br(),
+      fluidRow(
+        column(
+          6,
+          div(
+            class = "pbi-card",
+            div(class = "pbi-tile-header", span("Completude & Valeurs manquantes (NULL / NaN)"), span(style = "color:#64748b; font-size:11px; font-weight:500;", "Top variables")),
+            plotOutput("dash_missing_plot", height = "240px")
+          )
+        ),
+        column(
+          6,
+          div(
+            class = "pbi-card",
+            div(class = "pbi-tile-header", span("Metadonnees de la source active"), icon("circle-info")),
+            verbatimTextOutput("data_source")
+          )
+        )
+      )
+    )
+  })
+
   output$card_rows <- renderUI({
     d <- data_current()
-    div(
-      class = "stat-card",
-      div(class = "stat-label", "Observations (Lignes)"),
-      div(class = "stat-number", format(nrow(d), big.mark = " ")),
-      div(class = "stat-meta", sprintf("Doublons : %d", sum(duplicated(d))))
-    )
+    div(class = "stat-card",
+        div(class = "stat-label", "Observations"),
+        div(class = "stat-number", format(nrow(d), big.mark = " ")),
+        div(class = "stat-meta", "Lignes chargees"))
   })
 
   output$card_cols <- renderUI({
     d <- data_current()
-    div(
-      class = "stat-card gold",
-      div(class = "stat-label", "Variables (Colonnes)"),
-      div(class = "stat-number", ncol(d)),
-      div(class = "stat-meta", sprintf("%d num. | %d cat.", length(numeric_cols()), ncol(d) - length(numeric_cols())))
-    )
+    div(class = "stat-card accent-navy",
+        div(class = "stat-label", "Variables"),
+        div(class = "stat-number", ncol(d)),
+        div(class = "stat-meta", sprintf("%d qual. / autres", ncol(d) - length(numeric_cols()))))
   })
 
   output$card_numeric <- renderUI({
-    d <- data_current()
-    q <- quality_report()
-    col <- if (q$score >= 75) "#0d9488" else if (q$score >= 60) "#d97706" else "#a4262c"
-    div(
-      class = "stat-card teal",
-      style = paste0("border-top-color:", col, ";"),
-      div(class = "stat-label", "Indice Data Quality"),
-      div(class = "stat-number", style = paste0("color:", col, ";"), paste0(q$score, "%")),
-      div(class = "stat-meta", q$status)
-    )
+    div(class = "stat-card accent-teal",
+        div(class = "stat-label", "Variables numeriques"),
+        div(class = "stat-number", length(numeric_cols())),
+        div(class = "stat-meta", "Utilisables en modelisation"))
   })
 
-  output$card_missing <- renderUI({
-    d <- data_current()
-    miss <- sum(is.na(d))
-    pct <- round(100 * miss / max(1, nrow(d) * ncol(d)), 2)
-    div(
-      class = "stat-card amber",
-      div(class = "stat-label", "Valeurs manquantes"),
-      div(class = "stat-number", format(miss, big.mark = " ")),
-      div(class = "stat-meta", sprintf("Taux global : %.2f%%", pct))
-    )
+  output$card_quality_kpi <- renderUI({
+    q <- quality_report()
+    col_hex <- if (q$score >= 75) "#1b7f3b" else if (q$score >= 60) "#c77700" else "#b3261e"
+    div(class = "stat-card accent-amber",
+        div(class = "stat-label", "Qualite & Completude"),
+        div(class = "stat-number", style = paste0("color:", col_hex, ";"), paste0(q$score, "/100")),
+        div(class = "stat-meta", sprintf("%s val. manquantes", format(q$missing_count, big.mark = " "))))
   })
 
   output$dashboard_preview <- renderDT({
@@ -746,33 +1116,44 @@ server <- function(input, output, session) {
     types <- vapply(d, function(x) if (is.numeric(x)) "Numerique" else "Qualitative / autre", character(1))
     counts <- as.data.frame(table(types))
     ggplot(counts, aes(x = types, y = Freq, fill = types)) +
-      geom_col(width = 0.48, show.legend = FALSE) +
-      scale_fill_manual(values = c("#0078d4", "#111827")) +
-      geom_text(aes(label = Freq), vjust = -0.35, size = 4.6, fontface = "bold", color = "#111827") +
+      geom_col(width = 0.52, show.legend = FALSE) +
+      scale_fill_manual(values = c("#142b4a", "#2878bd")) +
+      geom_text(aes(label = Freq), vjust = -0.4, size = 4.8, fontface = "bold", color = "#142b4a") +
       scale_y_continuous(expand = expansion(mult = c(0, 0.18))) +
       labs(x = NULL, y = "Nombre de colonnes") +
-      theme_minimal(base_size = 12.5) +
-      theme(
-        panel.grid.minor = element_blank(),
-        panel.grid.major.x = element_blank(),
-        axis.text = element_text(color = "#323130", face = "bold")
-      )
+      theme_minimal(base_size = 12) +
+      theme(panel.grid.minor = element_blank())
   })
 
-  output$dashboard_quality_bar <- renderUI({
-    q <- quality_report()
-    col <- if (q$score >= 75) "#107c10" else if (q$score >= 60) "#d97706" else "#a4262c"
-    div(
-      div(style = "display:flex; justify-content:space-between; font-size:12px; font-weight:600; margin-bottom:4px;",
-          tags$span("Sante du jeu de donnees"),
-          tags$span(style = paste0("color:", col, ";"), paste0(q$score, " / 100"))),
-      div(style = "background:#edebe9; height:8px; border-radius:4px; overflow:hidden;",
-          div(style = sprintf("background:%s; width:%d%%; height:8px;", col, q$score)))
-    )
+  output$dash_missing_plot <- renderPlot({
+    d <- data_current()
+    na_pct <- vapply(d, function(x) round(100 * mean(is.na(x)), 2), numeric(1))
+    df_na <- data.frame(Variable = names(na_pct), Pct = as.numeric(na_pct), stringsAsFactors = FALSE)
+    df_na <- df_na[order(df_na$Pct, decreasing = TRUE), , drop = FALSE]
+    df_na <- head(df_na, 8)
+    if (all(df_na$Pct == 0)) {
+      return(
+        ggplot() +
+          annotate("text", x = 0.5, y = 0.5, label = "100% complet : aucune valeur manquante detectee",
+                   color = "#1b7f3b", fontface = "bold", size = 4.5) +
+          theme_void()
+      )
+    }
+    ggplot(df_na, aes(x = reorder(Variable, Pct), y = Pct)) +
+      geom_col(fill = "#d97706", width = 0.6) +
+      coord_flip() +
+      geom_text(aes(label = paste0(Pct, "%")), hjust = -0.15, size = 3.5, color = "#142b4a") +
+      scale_y_continuous(expand = expansion(mult = c(0, 0.18))) +
+      labs(x = NULL, y = "% Valeurs manquantes") +
+      theme_minimal(base_size = 11.5)
   })
 
   output$data_source <- renderText({
-    paste("Fichier utilise :", rv$source, "\nDimensions :", nrow(data_current()), "lignes x", ncol(data_current()), "colonnes")
+    paste(
+      "Fichier utilise :", rv$source,
+      "\nDimensions :", nrow(data_current()), "lignes x", ncol(data_current()), "colonnes",
+      "\nScore Qualite :", paste0(quality_report()$score, "/100 (", quality_report()$status, ")")
+    )
   })
 
   # ---------------- EXPLORATION ----------------
@@ -870,11 +1251,10 @@ server <- function(input, output, session) {
     model_data <- model$model
     names(model_data) <- c("y", "x")
     ggplot(model_data, aes(x = x, y = y)) +
-      geom_point(color = "#0078d4", alpha = 0.72, size = 2.2) +
+      geom_point(color = "#2878bd", alpha = 0.7, size = 2.2) +
       geom_smooth(method = "lm", se = TRUE, color = "#d97706", fill = "#fde68a") +
-      labs(x = input$reg_x, y = input$reg_y, title = paste("Regression lineaire :", input$reg_y, "~", input$reg_x)) +
-      theme_minimal(base_size = 13) +
-      theme(plot.title = element_text(face = "bold", color = "#111827"))
+      labs(x = input$reg_x, y = input$reg_y, title = paste("Regression :", input$reg_y, "~", input$reg_x)) +
+      theme_minimal(base_size = 12.5)
   })
 }
 

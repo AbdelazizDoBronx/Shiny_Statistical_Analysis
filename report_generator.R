@@ -106,7 +106,7 @@ prepare_report_bundle <- function(df,
 
   report_title    <- trimws(config$title %||% "Rapport Professionnel d'Analyse des Donnees")
   report_subtitle <- trimws(config$subtitle %||% "Synthese Statistique, Qualite des Donnees & Explainable AI")
-  report_author   <- trimws(config$author %||% "DataLab Intelligence")
+  report_author   <- trimws(config$author %||% "AHALAB Intelligence")
   sections        <- config$sections %||% c("cover", "summary", "quality", "stats", "charts", "conclusion")
   charts_cfg      <- config$charts %||% list()
   use_ai          <- isTRUE(config$use_ai %||% TRUE)
@@ -225,7 +225,7 @@ generate_docx_report <- function(bundle, out_path) {
   # En-tete et pied de page avec numerotation automatique
   hdr <- officer::block_list(
     officer::fpar(
-      officer::ftext("DataLab Intelligence  |  ", prop = officer::fp_text(color = DATALAB_COLORS$dark_blue, bold = TRUE, font.size = 9, font.family = "Calibri")),
+      officer::ftext("AHALAB Intelligence  |  ", prop = officer::fp_text(color = DATALAB_COLORS$dark_blue, bold = TRUE, font.size = 9, font.family = "Calibri")),
       officer::ftext(bundle$title, prop = officer::fp_text(color = DATALAB_COLORS$muted, font.size = 9, font.family = "Calibri")),
       fp_p = officer::fp_par(text.align = "right", border.bottom = officer::fp_border(color = DATALAB_COLORS$soft_border, width = 0.5))
     )
@@ -251,7 +251,13 @@ generate_docx_report <- function(bundle, out_path) {
   # PAGE 1 : COVER PAGE
   if ("cover" %in% secs) {
     if (file.exists(bundle$logo_path)) {
-      doc <- officer::body_add_img(doc, src = bundle$logo_path, width = 6.2, height = 1.35)
+      doc <- officer::body_add_fpar(
+        doc,
+        officer::fpar(
+          officer::external_img(src = bundle$logo_path, width = 2.6, height = 1.86),
+          fp_p = officer::fp_par(text.align = "center", padding.bottom = 6)
+        )
+      )
     }
     doc <- officer::body_add_par(doc, "", style = "Normal")
     doc <- officer::body_add_fpar(
@@ -273,7 +279,7 @@ generate_docx_report <- function(bundle, out_path) {
     meta_df <- data.frame(
       Element = c("Plateforme", "Date de generation", "Fichier source", "Auteur / Equipe", "Dimensions du jeu de donnees", "Score Data Quality"),
       Detail  = c(
-        "DataLab Intelligence (SaaS Analytics & Explainable AI)",
+        "AHALAB Intelligence (SaaS Analytics & Explainable AI)",
         bundle$generated_at,
         bundle$source_name,
         bundle$author,
@@ -472,7 +478,7 @@ generate_pdf_report <- function(bundle, out_path) {
     "```{r cover, results='asis', eval=('cover' %in% b$sections)}",
     "cat('\\\\thispagestyle{empty}\\n')",
     "if (file.exists(b$logo_path)) {",
-    "  cat(sprintf('\\\\begin{center}\\\\includegraphics[width=0.72\\\\textwidth]{%s}\\\\end{center}\\n', b$logo_path))",
+    "  cat(sprintf('\\\\begin{center}\\\\includegraphics[width=0.34\\\\textwidth]{%s}\\\\end{center}\\n', b$logo_path))",
     "}",
     "cat('\\\\vspace{1.2cm}\\n')",
     "cat(sprintf('{\\\\Huge\\\\bfseries\\\\color{datalabDark} %s}\\\\[0.4cm]\\n', esc(b$title)))",
@@ -486,7 +492,7 @@ generate_pdf_report <- function(bundle, out_path) {
     "print(knitr::kable(meta_df, format = 'latex', booktabs = TRUE))",
     "cat('\\\\vspace{0.8cm}\\n')",
     "cat('\\\\begin{datalabbox}{Presentation}\\n')",
-    "cat('Ce rapport professionnel a ete genere automatiquement par \\\\textbf{DataLab Intelligence}. Il reunit la synthese executive, l\\\\textquotesingle{}audit de qualite des donnees, les indicateurs statistiques, les visualisations haute resolution et leur interpretation Explainable AI.\\n')",
+    "cat('Ce rapport professionnel a ete genere automatiquement par \\\\textbf{AHALAB Intelligence}. Il reunit la synthese executive, l\\\\textquotesingle{}audit de qualite des donnees, les indicateurs statistiques, les visualisations haute resolution et leur interpretation Explainable AI.\\n')",
     "cat('\\\\end{datalabbox}\\n')",
     "cat('\\\\newpage\\n')",
     "```",

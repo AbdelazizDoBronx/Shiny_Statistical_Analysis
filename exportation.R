@@ -30,7 +30,7 @@ exportation_ui <- function(id) {
         shiny::column(
           4,
           shiny::textInput(ns("report_author"), "Auteur / Organisation",
-                           value = "DataLab Intelligence")
+                           value = "AHALAB Intelligence")
         )
       ),
       shiny::fluidRow(
@@ -320,7 +320,7 @@ exportation_server <- function(id, data, source_name = NULL, shared_api_key = NU
 
         output[[paste0("dl_png_", j)]] <- shiny::downloadHandler(
           filename = function() {
-            paste0("datalab_graphique_", j, "_", Sys.Date(), ".png")
+            paste0("ahalab_graphique_", j, "_", Sys.Date(), ".png")
           },
           content = function(file) {
             d <- df()
@@ -445,7 +445,7 @@ exportation_server <- function(id, data, source_name = NULL, shared_api_key = NU
       shiny::div(
         style = "border:1px solid #cbd5e1; border-radius:10px; padding:16px; background:#f8fafc;",
         shiny::h4(style = "margin-top:0; color:#142b4a;",
-                  paste("Previsualisation :", input$report_title %||% "Rapport DataLab Intelligence")),
+                  paste("Previsualisation :", input$report_title %||% "Rapport AHALAB Intelligence")),
         shiny::p(style = "color:#475569;",
                  sprintf("Source : %s | %d lignes x %d colonnes | Score qualite : %d/100 (%s)",
                          current_source(), nrow(d), ncol(d), q$score, q$status)),
@@ -492,7 +492,7 @@ exportation_server <- function(id, data, source_name = NULL, shared_api_key = NU
     # Export Word DOCX
     output$download_docx <- shiny::downloadHandler(
       filename = function() {
-        paste0("rapport_datalab_intelligence_", format(Sys.Date(), "%Y%m%d"), ".docx")
+        paste0("rapport_ahalab_intelligence_", format(Sys.Date(), "%Y%m%d"), ".docx")
       },
       content = function(file) {
         progress <- shiny::Progress$new()
@@ -515,7 +515,7 @@ exportation_server <- function(id, data, source_name = NULL, shared_api_key = NU
     # Export PDF professionnel
     output$download_pdf <- shiny::downloadHandler(
       filename = function() {
-        paste0("rapport_datalab_intelligence_", format(Sys.Date(), "%Y%m%d"), ".pdf")
+        paste0("rapport_ahalab_intelligence_", format(Sys.Date(), "%Y%m%d"), ".pdf")
       },
       content = function(file) {
         progress <- shiny::Progress$new()
@@ -538,7 +538,7 @@ exportation_server <- function(id, data, source_name = NULL, shared_api_key = NU
     # Export de tous les graphiques configures en ZIP (PNG HD)
     output$download_all_png <- shiny::downloadHandler(
       filename = function() {
-        paste0("graphiques_datalab_", format(Sys.Date(), "%Y%m%d"), ".zip")
+        paste0("graphiques_ahalab_", format(Sys.Date(), "%Y%m%d"), ".zip")
       },
       content = function(file) {
         d <- df()
@@ -560,7 +560,7 @@ exportation_server <- function(id, data, source_name = NULL, shared_api_key = NU
     # Export CSV
     output$download_csv <- shiny::downloadHandler(
       filename = function() {
-        paste0("datalab_donnees_", format(Sys.Date(), "%Y%m%d"), ".csv")
+        paste0("ahalab_donnees_", format(Sys.Date(), "%Y%m%d"), ".csv")
       },
       content = function(file) {
         utils::write.csv(df(), file, row.names = FALSE, fileEncoding = "UTF-8")
