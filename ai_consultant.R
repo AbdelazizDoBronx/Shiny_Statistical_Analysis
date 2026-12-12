@@ -717,6 +717,14 @@ ai_consultant_ui <- function(id) {
     wellPanel(
       uiOutput(ns("data_card")),
       uiOutput(ns("smart_recommendations")),
+      div(
+        style = "margin: 8px 0 12px 0;",
+        actionButton(ns("explain_recs_btn"),
+                     "Analyser les Smart Recommendations avec Explainable AI (Gemini)",
+                     class = "btn-info",
+                     icon = icon("brain"))
+      ),
+      uiOutput(ns("smart_recommendations_xai")),
       
       tags$hr(),
       
@@ -756,10 +764,26 @@ ai_consultant_ui <- function(id) {
 # ---------------------------- SERVEUR --------------------------------
 # data        : reactive retournant le data.frame courant de l'application
 # source_name : reactive (optionnel) retournant le nom du fichier source
-ai_consultant_server <- function(id, data, source_name = NULL) {
+ai_consultant_server <- function(id, data, source_name = NULL, shared_api_key = NULL) {
   moduleServer(id, function(input, output, session) {
 
     result <- reactiveVal(NULL)
+    xai_recs_result <- reactiveVal(NULL)
+
+    get_effective_key <- reactive({
+      k_local <- if (!is.null(input$api_key)) trimws(input$api_key) else ""
+      if (nzchar(k_local)) return(k_local)
+      k_shared <- if (!is.null(shared_api_key)) {
+        tryCatch(trimws(shared_api_key()), error = function(e) "")
+      } else ""
+      if (nzchar(k_shared)) return(k_shared)
+      trimws(Sys.getenv("GEMINI_API_KEY", unset = ""))
+    })
+
+    # Reinitialiser l'etat XAI quand les donnees changent
+    observeEvent(data(), {
+      xai_recs_result(NULL)
+    }, ignoreInit = TRUE)
 
     current_source <- reactive({
       if (is.null(source_name)) return(NULL)
@@ -941,13 +965,63 @@ ai_consultant_server <- function(id, data, source_name = NULL) {
       )
     })
     
+    output$smart_recommendations_xai <- renderUI({
+      d <- tryCatch(data(), error = function(e) NULL)
+      if (is.null(d) || !is.data.frame(d) || nrow(d) == 0) return(NULL)
+      res <- xai_recs_result()
+      if (is.null(res)) {
+        # Affichage immediat du raisonnement structure local avant meme l'appel Gemini
+        smart <- build_smart_recommendations(d)
+        local_items <- if (exists(".recs_fallback", mode = "function")) {
+          list(ok = TRUE, used_ai = FALSE, api_message = NULL, items = .recs_fallback(d, smart))
+        } else NULL
+        if (is.null(local_items)) return(NULL)
+        return(tags$div(
+          style = "margin-top:8px;",
+          if (exists("render_smart_recommendations_xai_ui", mode = "function")) {
+            render_smart_recommendations_xai_ui(local_items)
+          }
+        ))
+      }
+      if (exists("render_smart_recommendations_xai_ui", mode = "function")) {
+        render_smart_recommendations_xai_ui(res)
+      }
+    })
+
+    observeEvent(input$explain_recs_btn, {
+      d <- tryCatch(data(), error = function(e) NULL)
+      req(is.data.frame(d) && nrow(d) > 0)
+      if (!exists("explain_recommendations_with_ai", mode = "function")) {
+        showNotification("Module explainable_ai.R non charge.", type = "error")
+        return()
+      }
+      key <- get_effective_key()
+      if (!nzchar(key)) {
+        showNotification(
+          "Cle API Gemini manquante : renseignez GEMINI_API_KEY ou saisissez la cle dans Options (mode statistique local affiche).",
+          type = "warning", duration = 8
+        )
+      }
+      model <- trimws(input$model %||% "gemini-3.5-flash-lite")
+      res <- withProgress(message = "Explainable AI analyse les recommandations...", value = 0.4, {
+        smart <- build_smart_recommendations(d)
+        explain_recommendations_with_ai(
+          df = d,
+          smart_recs = smart,
+          source_name = current_source(),
+          api_key = key,
+          model = model
+        )
+      })
+      xai_recs_result(res)
+    })
+
     output$profile_text <- renderText({
       profile_r()
     })
 
     observeEvent(input$run, {
-      key <- Sys.getenv("GEMINI_API_KEY")
-      if (!nzchar(key) && !is.null(input$api_key)) key <- input$api_key
+      key <- get_effective_key()
       if (!nzchar(key)) {
         showNotification("Cle API manquante (GEMINI_API_KEY ou section Options).", type = "error", duration = 8)
         return()
