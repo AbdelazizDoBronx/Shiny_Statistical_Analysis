@@ -370,7 +370,6 @@ exportation_server <- function(id, data, source_name = NULL, shared_api_key = NU
       n <- min(n, max_slots)
       d <- df()
       specs <- vector("list", n)
-      precomp <- vector("list", n)
       for (i in seq_len(n)) {
         tp <- input[[paste0("type_", i)]] %||% "bar"
         x  <- input[[paste0("x_", i)]] %||% names(d)[1]
@@ -384,8 +383,9 @@ exportation_server <- function(id, data, source_name = NULL, shared_api_key = NU
           group = g,
           title = if (nzchar(tt)) tt else default_chart_title(tp, x, if (nzchar(y)) y else NULL, if (nzchar(g)) g else NULL)
         )
-        precomp[[i]] <- chart_explanations[[paste0("c", i)]]
       }
+      # lapply preserve exactement la longueur n meme si certains elements sont NULL
+      precomp <- lapply(seq_len(n), function(i) chart_explanations[[paste0("c", i)]])
       list(specs = specs, precomputed = precomp)
     }
 
@@ -422,6 +422,15 @@ exportation_server <- function(id, data, source_name = NULL, shared_api_key = NU
 
     # Previsualisation du rapport avant exportation
     shiny::observeEvent(input$preview_btn, {
+      d_ok <- tryCatch({
+        d <- data()
+        is.data.frame(d) && nrow(d) > 0
+      }, error = function(e) FALSE)
+      if (!isTRUE(d_ok)) {
+        shiny::showNotification("Veuillez d'abord importer un fichier CSV ou Excel avant de previsualiser le rapport.",
+                                type = "warning", duration = 6)
+        return()
+      }
       preview_trigger(preview_trigger() + 1L)
     })
 
@@ -449,14 +458,20 @@ exportation_server <- function(id, data, source_name = NULL, shared_api_key = NU
         shiny::p(style = "color:#475569;",
                  sprintf("Source : %s | %d lignes x %d colonnes | Score qualite : %d/100 (%s)",
                          current_source(), nrow(d), ncol(d), q$score, q$status)),
-        shiny::strong("Sections incluses :"),
-        shiny::tags$ul(lapply(secs, function(s) shiny::tags$li(sec_labels[[s]] %||% s))),
+        if (length(secs) > 0) {
+          shiny::tagList(
+            shiny::strong("Sections incluses :"),
+            shiny::tags$ul(lapply(secs, function(s) shiny::tags$li(sec_labels[[s]] %||% s)))
+          )
+        } else {
+          shiny::p(style = "color:#b3261e;", "Aucune section selectionnee.")
+        },
         if (length(collected$specs) > 0) {
           shiny::tagList(
             shiny::strong("Graphiques configures :"),
             shiny::tags$ol(lapply(seq_along(collected$specs), function(i) {
               sp <- collected$specs[[i]]
-              has_ai <- !is.null(collected$precomputed[[i]])
+              has_ai <- length(collected$precomputed) >= i && !is.null(collected$precomputed[[i]])
               shiny::tags$li(sprintf("%s [%s : %s%s] — %s",
                                      sp$title, sp$type, sp$x,
                                      if (nzchar(sp$y)) paste(" vs", sp$y) else "",

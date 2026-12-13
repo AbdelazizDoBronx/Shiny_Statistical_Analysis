@@ -1,7 +1,8 @@
 Version: 1.0
+ProjectId: ahalab-intelligence-shiny-01
 
-RestoreWorkspace: Default
-SaveWorkspace: Default
+RestoreWorkspace: No
+SaveWorkspace: No
 AlwaysSaveHistory: Default
 
 EnableCodeIndexing: Yes
