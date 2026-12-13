@@ -121,7 +121,7 @@ data_visualisation_server <- function(id, data, shared_api_key = NULL, shared_mo
                 style = "text-align:right;",
                 shiny::actionButton(
                   session$ns(paste0("explain_btn_", i)),
-                  "Expliquer avec l'IA (8 points)",
+                  "Expliquer avec l'IA",
                   class = "btn-primary",
                   icon = shiny::icon("wand-magic-sparkles")
                 )
